@@ -1,0 +1,51 @@
+name: DS Bot iPhone build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      LANG: en_US.UTF-8
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Fei-Craft/DS-Bot
+          ref: eafb1caa20a3861c831c54733ba784d9d2138def
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare native project
+        working-directory: mobile
+        run: |
+          npm ci --prefix ../link --no-fund --no-audit
+          npm ci --no-fund --no-audit
+          npx --no-install expo prebuild --platform ios --no-install
+          cd ios
+          pod install
+      - name: Build iPhone release
+        working-directory: mobile/ios
+        run: |
+          xcodebuild -workspace DSBot.xcworkspace -scheme DSBot -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/DSBot.xcarchive" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 archive
+      - name: Verify device app and package
+        run: |
+          set -eu
+          apps=("$RUNNER_TEMP"/DSBot.xcarchive/Products/Applications/*.app)
+          app="${apps[0]}"
+          exe=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          lipo "$app/$exe" -verify_arch arm64
+          xcrun vtool -show-build "$app/$exe" | grep -E 'platform IOS$'
+          test -s "$app/main.jsbundle"
+          mkdir Payload
+          ditto "$app" "Payload/$(basename "$app")"
+          ditto -c -k --keepParent Payload DS-Bot-0.4.5-iphone-arm64.ipa
+          shasum -a 256 *.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DS-Bot-0.4.5-iphone-arm64
+          path: DS-Bot-0.4.5-iphone-arm64.ipa
+          if-no-files-found: error
